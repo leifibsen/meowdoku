@@ -11,44 +11,45 @@
   <main class="container">
     <header>
       <h1>Meowdoku <span class="cat">🐱</span></h1>
-      <p class="tagline">Sudoku med katte-tema – miav for koncentrationen!</p>
+      <p class="tagline">Logik-puslespil med katte – miav for koncentrationen!</p>
     </header>
+
+    <section class="rules">
+      <h2>Regler</h2>
+      <ol>
+        <li>Én kat i hver farveregion</li>
+        <li>Én kat i hver række og kolonne</li>
+        <li>Katte må ikke røre hinanden – heller ikke diagonalt</li>
+      </ol>
+      <p class="controls-help">
+        <strong>Klik</strong> = sæt X &nbsp;•&nbsp; <strong>Dobbelt-klik</strong> = placer kat &nbsp;•&nbsp; <strong>Træk</strong> = sæt flere X
+      </p>
+    </section>
 
     <section class="controls">
       <div class="control-group">
-        <label for="difficulty">Sværhedsgrad:</label>
+        <label for="difficulty">Størrelse:</label>
         <select id="difficulty">
-          <option value="easy">Let</option>
-          <option value="medium" selected>Medium</option>
-          <option value="hard">Svær</option>
+          <option value="5">Let (5×5)</option>
+          <option value="6" selected>Medium (6×6)</option>
+          <option value="7">Svær (7×7)</option>
         </select>
       </div>
       <div class="stats">
         <span>⏱️ <span id="timer">00:00</span></span>
-        <span>😾 Fejl: <span id="mistakes">0</span></span>
         <span>💡 Hint: <span id="hints">3</span></span>
+        <span>🐱 Katte: <span id="cat-count">0</span>/<span id="cat-total">6</span></span>
       </div>
       <div class="buttons">
-        <button id="new-game" class="btn btn-primary">Nyt spil</button>
+        <button id="new-game" class="btn btn-primary">Nyt puslespil</button>
+        <button id="undo" class="btn">Fortryd</button>
         <button id="hint" class="btn">Hint</button>
+        <button id="reset" class="btn">Nulstil</button>
       </div>
     </section>
 
     <section class="board-wrap">
-      <div id="board" class="board" aria-label="Sudoku-bræt"></div>
-    </section>
-
-    <section class="numpad" aria-label="Taltastatur">
-      <button class="num-btn" data-num="1">1</button>
-      <button class="num-btn" data-num="2">2</button>
-      <button class="num-btn" data-num="3">3</button>
-      <button class="num-btn" data-num="4">4</button>
-      <button class="num-btn" data-num="5">5</button>
-      <button class="num-btn" data-num="6">6</button>
-      <button class="num-btn" data-num="7">7</button>
-      <button class="num-btn" data-num="8">8</button>
-      <button class="num-btn" data-num="9">9</button>
-      <button class="num-btn erase" data-num="0" title="Slet">⌫</button>
+      <div id="board" class="board" aria-label="Meowdoku-bræt"></div>
     </section>
 
     <section id="message" class="message" aria-live="polite"></section>

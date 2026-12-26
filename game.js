@@ -13,28 +13,34 @@ const CAT_FACTS = [
   'Når en kat slow-blinker til dig, er det dens måde at sige "jeg stoler på dig" på. 😌',
 ];
 
-const DIFFICULTY = {
-  easy: { clues: 40, hints: 5 },
-  medium: { clues: 32, hints: 3 },
-  hard: { clues: 26, hints: 2 },
+const MEEOWS = {
+  row: 'Samme række som en anden kat! 🐈',
+  col: 'Samme kolonne som en anden kat! 🐈',
+  region: 'Der er allerede en kat i den farveregion! 😼',
+  touch: 'Katte må ikke røre hinanden – heller ikke diagonalt! 🙀',
 };
 
-const MEEOWS = [
-  'Miav! 😺',
-  'Miav miav! 🐱',
-  'Hrmm? 😸',
-  'Miav! Det var ikke helt rigtigt... 🐈',
-  'Katten er skuffet. 🙀',
+const REGION_COLORS = [
+  '#ffd6a5',
+  '#fdffb6',
+  '#caffbf',
+  '#9bf6ff',
+  '#a0c4ff',
+  '#ffc6ff',
+  '#ffadad',
 ];
 
+const HINTS_PER_GAME = 3;
+const DOUBLE_TAP_MS = 280;
+
 const state = {
+  n: 6,
+  regionOf: [],
   solution: [],
-  puzzle: [],
-  board: [],
-  given: [],
-  selected: null,
-  mistakes: 0,
-  hintsLeft: 3,
+  cats: [],
+  xMarks: [],
+  history: [],
+  hintsLeft: HINTS_PER_GAME,
   seconds: 0,
   timerId: null,
   won: false,
@@ -42,8 +48,9 @@ const state = {
 
 const boardEl = document.getElementById('board');
 const timerEl = document.getElementById('timer');
-const mistakesEl = document.getElementById('mistakes');
 const hintsEl = document.getElementById('hints');
+const catCountEl = document.getElementById('cat-count');
+const catTotalEl = document.getElementById('cat-total');
 const messageEl = document.getElementById('message');
 const catFactEl = document.getElementById('cat-fact');
 const catFactTextEl = document.getElementById('cat-fact-text');
@@ -61,143 +68,184 @@ function shuffle(arr) {
   return arr;
 }
 
-function createEmptyGrid() {
-  return Array.from({ length: 9 }, () => Array(9).fill(0));
-}
-
-function isValidPlacement(grid, row, col, num) {
-  for (let i = 0; i < 9; i++) {
-    if (grid[row][i] === num || grid[i][col] === num) return false;
-  }
-  const boxRow = row - (row % 3);
-  const boxCol = col - (col % 3);
-  for (let r = boxRow; r < boxRow + 3; r++) {
-    for (let c = boxCol; c < boxCol + 3; c++) {
-      if (grid[r][c] === num) return false;
+function randomCatLayout(n) {
+  const p = new Array(n).fill(-1);
+  const used = new Array(n).fill(false);
+  function bt(r) {
+    if (r === n) return true;
+    const cols = shuffle([...Array(n).keys()]);
+    for (const c of cols) {
+      if (used[c]) continue;
+      if (r > 0 && Math.abs(p[r - 1] - c) < 2) continue;
+      p[r] = c;
+      used[c] = true;
+      if (bt(r + 1)) return true;
+      used[c] = false;
+      p[r] = -1;
     }
+    return false;
   }
-  return true;
+  return bt(0) ? p : null;
 }
 
-function fillGrid(grid) {
-  for (let row = 0; row < 9; row++) {
-    for (let col = 0; col < 9; col++) {
-      if (grid[row][col] === 0) {
-        const nums = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9]);
-        for (const num of nums) {
-          if (isValidPlacement(grid, row, col, num)) {
-            grid[row][col] = num;
-            if (fillGrid(grid)) return true;
-            grid[row][col] = 0;
+function growRegions(n, layout) {
+  const regionOf = Array.from({ length: n }, () => new Array(n).fill(-1));
+  for (let r = 0; r < n; r++) regionOf[r][layout[r]] = r;
+  let remaining = n * n - n;
+  while (remaining > 0) {
+    const frontier = [];
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        if (regionOf[r][c] !== -1) continue;
+        const adj = [];
+        for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nr = r + dr;
+          const nc = c + dc;
+          if (nr >= 0 && nr < n && nc >= 0 && nc < n && regionOf[nr][nc] !== -1) {
+            adj.push(regionOf[nr][nc]);
           }
         }
-        return false;
+        if (adj.length > 0) frontier.push({ r, c, adj });
       }
     }
+    if (frontier.length === 0) return null;
+    const cell = frontier[randomInt(frontier.length)];
+    const reg = cell.adj[randomInt(cell.adj.length)];
+    regionOf[cell.r][cell.c] = reg;
+    remaining--;
   }
-  return true;
+  return regionOf;
 }
 
-function countSolutions(grid, limit = 2) {
-  for (let row = 0; row < 9; row++) {
-    for (let col = 0; col < 9; col++) {
-      if (grid[row][col] === 0) {
-        let count = 0;
-        for (let num = 1; num <= 9; num++) {
-          if (isValidPlacement(grid, row, col, num)) {
-            grid[row][col] = num;
-            count += countSolutions(grid, limit - count);
-            grid[row][col] = 0;
-            if (count >= limit) return count;
-          }
-        }
-        return count;
-      }
+function countSolutions(n, regionOf, limit = 2) {
+  let count = 0;
+  const p = new Array(n).fill(-1);
+  const colUsed = new Array(n).fill(false);
+  const regionUsed = new Array(n).fill(false);
+  function bt(r) {
+    if (count >= limit) return;
+    if (r === n) {
+      count++;
+      return;
+    }
+    for (let c = 0; c < n; c++) {
+      if (colUsed[c]) continue;
+      if (r > 0 && Math.abs(p[r - 1] - c) < 2) continue;
+      const reg = regionOf[r][c];
+      if (regionUsed[reg]) continue;
+      p[r] = c;
+      colUsed[c] = true;
+      regionUsed[reg] = true;
+      bt(r + 1);
+      colUsed[c] = false;
+      regionUsed[reg] = false;
+      p[r] = -1;
     }
   }
-  return 1;
+  bt(0);
+  return count;
 }
 
-function generatePuzzle(clues) {
-  const solution = createEmptyGrid();
-  fillGrid(solution);
+function generatePuzzle(n) {
+  const deadline = Date.now() + 10000;
+  let layout = null;
+  let regions = null;
+  while (Date.now() < deadline) {
+    layout = randomCatLayout(n);
+    if (!layout) continue;
+    regions = growRegions(n, layout);
+    if (!regions) continue;
+    if (countSolutions(n, regions) === 1) break;
+  }
+  return { layout, regions };
+}
 
-  const puzzle = solution.map((row) => [...row]);
-  const positions = shuffle(
-    Array.from({ length: 81 }, (_, i) => ({ row: Math.floor(i / 9), col: i % 9 }))
-  );
+function createBoolGrid(n) {
+  return Array.from({ length: n }, () => new Array(n).fill(false));
+}
 
-  let removed = 0;
-  const target = 81 - clues;
-  for (const { row, col } of positions) {
-    if (removed >= target) break;
-    const backup = puzzle[row][col];
-    puzzle[row][col] = 0;
-    const test = puzzle.map((r) => [...r]);
-    if (countSolutions(test) !== 1) {
-      puzzle[row][col] = backup;
-    } else {
-      removed++;
+function checkCatPlacement(r, c) {
+  const n = state.n;
+  for (let i = 0; i < n; i++) {
+    if (state.cats[r][i]) return 'row';
+    if (state.cats[i][c]) return 'col';
+  }
+  const reg = state.regionOf[r][c];
+  for (let rr = 0; rr < n; rr++) {
+    for (let cc = 0; cc < n; cc++) {
+      if (state.regionOf[rr][cc] === reg && state.cats[rr][cc]) return 'region';
     }
   }
+  for (let dr = -1; dr <= 1; dr++) {
+    for (let dc = -1; dc <= 1; dc++) {
+      if (dr === 0 && dc === 0) continue;
+      const nr = r + dr;
+      const nc = c + dc;
+      if (nr >= 0 && nr < n && nc >= 0 && nc < n && state.cats[nr][nc]) return 'touch';
+    }
+  }
+  return null;
+}
 
-  return { puzzle, solution };
+function countCats() {
+  let count = 0;
+  for (let r = 0; r < state.n; r++) {
+    for (let c = 0; c < state.n; c++) {
+      if (state.cats[r][c]) count++;
+    }
+  }
+  return count;
+}
+
+function pushHistory() {
+  state.history.push({
+    cats: state.cats.map((row) => [...row]),
+    xMarks: state.xMarks.map((row) => [...row]),
+  });
+  if (state.history.length > 200) state.history.shift();
 }
 
 function buildBoard() {
+  const n = state.n;
   boardEl.innerHTML = '';
-  for (let row = 0; row < 9; row++) {
-    for (let col = 0; col < 9; col++) {
+  boardEl.style.setProperty('--n', n);
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
       const cell = document.createElement('div');
       cell.className = 'cell';
-      cell.dataset.row = row;
-      cell.dataset.col = col;
-      if (col === 2 || col === 5) cell.classList.add('box-right');
-      if (row === 2 || row === 5) cell.classList.add('box-bottom');
-      cell.addEventListener('click', () => selectCell(row, col));
+      cell.dataset.row = r;
+      cell.dataset.col = c;
+      cell.style.backgroundColor = REGION_COLORS[state.regionOf[r][c] % REGION_COLORS.length];
+      const reg = state.regionOf[r][c];
+      if (c < n - 1 && state.regionOf[r][c + 1] !== reg) cell.classList.add('region-right');
+      if (r < n - 1 && state.regionOf[r + 1][c] !== reg) cell.classList.add('region-bottom');
+      cell.addEventListener('click', () => onCellClick(r, c));
       boardEl.appendChild(cell);
     }
   }
 }
 
-function cellEl(row, col) {
-  return boardEl.children[row * 9 + col];
+function cellEl(r, c) {
+  return boardEl.children[r * state.n + c];
+}
+
+function cellFromPoint(x, y) {
+  const el = document.elementFromPoint(x, y);
+  if (!el || !el.classList || !el.classList.contains('cell')) return null;
+  return { r: Number(el.dataset.row), c: Number(el.dataset.col) };
 }
 
 function render() {
-  for (let row = 0; row < 9; row++) {
-    for (let col = 0; col < 9; col++) {
-      const el = cellEl(row, col);
-      const value = state.board[row][col];
-      el.textContent = value === 0 ? '' : value;
-      el.classList.toggle('given', state.given[row][col]);
-      el.classList.toggle('user', !state.given[row][col] && value !== 0);
-      el.classList.toggle('error', !state.given[row][col] && value !== 0 && value !== state.solution[row][col]);
-      el.classList.remove('selected', 'related', 'hint');
-
-      if (state.selected) {
-        const [sr, sc] = state.selected;
-        if (sr === row && sc === col) {
-          el.classList.add('selected');
-        } else if (sr === row || sc === col ||
-          (Math.floor(sr / 3) === Math.floor(row / 3) && Math.floor(sc / 3) === Math.floor(col / 3))) {
-          el.classList.add('related');
-        }
-      }
+  const n = state.n;
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      const el = cellEl(r, c);
+      el.classList.toggle('cat-cell', state.cats[r][c]);
+      el.classList.toggle('x', state.xMarks[r][c] && !state.cats[r][c]);
     }
   }
-}
-
-function selectCell(row, col) {
-  if (state.won) return;
-  if (state.given[row][col]) {
-    state.selected = null;
-    showMessage('Den celle er givet af katten. Prøv en tom celle! 😼', 'meow');
-    render();
-    return;
-  }
-  state.selected = [row, col];
-  render();
+  catCountEl.textContent = countCats();
+  catTotalEl.textContent = n;
 }
 
 function showMessage(text, type = '') {
@@ -205,27 +253,113 @@ function showMessage(text, type = '') {
   messageEl.className = 'message ' + type;
 }
 
-function inputNumber(num) {
+function placeCat(r, c) {
+  state.cats[r][c] = true;
+  state.xMarks[r][c] = false;
+}
+
+function toggleCat(r, c) {
   if (state.won) return;
-  if (!state.selected) {
-    showMessage('Vælg en celle først! 👆', 'meow');
+  if (state.cats[r][c]) {
+    pushHistory();
+    state.cats[r][c] = false;
+    showMessage('Katten er fjernet. 🐾');
+    render();
     return;
   }
-  const [row, col] = state.selected;
-  if (state.given[row][col]) return;
-
-  state.board[row][col] = num;
-  state.selected = [row, col];
-
-  if (num !== 0 && num !== state.solution[row][col]) {
-    state.mistakes++;
-    mistakesEl.textContent = state.mistakes;
-    showMessage(MEEOWS[randomInt(MEEOWS.length)], 'meow');
-  } else {
-    showMessage('');
+  const reason = checkCatPlacement(r, c);
+  if (reason) {
+    showMessage(MEEOWS[reason], 'meow');
+    return;
   }
+  pushHistory();
+  placeCat(r, c);
+  showMessage('');
   render();
   checkWin();
+}
+
+function toggleX(r, c) {
+  if (state.won || state.cats[r][c]) return;
+  pushHistory();
+  state.xMarks[r][c] = !state.xMarks[r][c];
+  render();
+}
+
+let pendingClick = null;
+let suppressClick = false;
+let drag = null;
+
+function onCellClick(r, c) {
+  if (suppressClick) {
+    suppressClick = false;
+    return;
+  }
+  if (pendingClick && pendingClick.r === r && pendingClick.c === c) {
+    clearTimeout(pendingClick.timer);
+    pendingClick = null;
+    toggleCat(r, c);
+    return;
+  }
+  if (pendingClick) {
+    clearTimeout(pendingClick.timer);
+    toggleX(pendingClick.r, pendingClick.c);
+    pendingClick = null;
+  }
+  pendingClick = {
+    r,
+    c,
+    timer: setTimeout(() => {
+      toggleX(r, c);
+      pendingClick = null;
+    }, DOUBLE_TAP_MS),
+  };
+}
+
+boardEl.addEventListener('pointerdown', (event) => {
+  const cell = cellFromPoint(event.clientX, event.clientY);
+  if (!cell) return;
+  drag = { start: cell, last: cell, moved: false, historyPushed: false };
+});
+
+boardEl.addEventListener('pointermove', (event) => {
+  if (!drag || state.won) return;
+  const cell = cellFromPoint(event.clientX, event.clientY);
+  if (!cell || (cell.r === drag.last.r && cell.c === drag.last.c)) return;
+  if (!drag.moved && (cell.r !== drag.start.r || cell.c !== drag.start.c)) {
+    drag.moved = true;
+    if (!drag.historyPushed) {
+      pushHistory();
+      drag.historyPushed = true;
+    }
+    if (!state.cats[drag.start.r][drag.start.c]) state.xMarks[drag.start.r][drag.start.c] = true;
+  }
+  if (drag.moved && !state.cats[cell.r][cell.c]) {
+    state.xMarks[cell.r][cell.c] = true;
+    render();
+  }
+  drag.last = cell;
+});
+
+function endDrag() {
+  if (drag && drag.moved) suppressClick = true;
+  drag = null;
+}
+
+boardEl.addEventListener('pointerup', endDrag);
+boardEl.addEventListener('pointercancel', endDrag);
+
+function undo() {
+  if (state.won) return;
+  const snapshot = state.history.pop();
+  if (!snapshot) {
+    showMessage('Ingenting at fortryde! 😹', 'meow');
+    return;
+  }
+  state.cats = snapshot.cats;
+  state.xMarks = snapshot.xMarks;
+  showMessage('Fortrudt én handling. ↩️');
+  render();
 }
 
 function useHint() {
@@ -234,48 +368,50 @@ function useHint() {
     showMessage('Ingen hints tilbage! Katten er træt. 😹', 'meow');
     return;
   }
-  let row, col;
-  if (state.selected && !state.given[state.selected[0]][state.selected[1]] &&
-      state.board[state.selected[0]][state.selected[1]] !== state.solution[state.selected[0]][state.selected[1]]) {
-    [row, col] = state.selected;
-  } else {
-    const empty = [];
-    for (let r = 0; r < 9; r++) {
-      for (let c = 0; c < 9; c++) {
-        if (!state.given[r][c] && state.board[r][c] !== state.solution[r][c]) empty.push([r, c]);
-      }
-    }
-    if (empty.length === 0) return;
-    [row, col] = empty[randomInt(empty.length)];
+  const candidates = [];
+  for (let r = 0; r < state.n; r++) {
+    const c = state.solution[r];
+    if (!state.cats[r][c] && !checkCatPlacement(r, c)) candidates.push({ r, c });
   }
+  if (candidates.length === 0) {
+    showMessage('Dine katte blokerer hintet – prøv Fortryd eller Nulstil. 🤔', 'meow');
+    return;
+  }
+  const { r, c } = candidates[randomInt(candidates.length)];
+  pushHistory();
   state.hintsLeft--;
   hintsEl.textContent = state.hintsLeft;
-  state.board[row][col] = state.solution[row][col];
-  state.selected = [row, col];
-  cellEl(row, col).classList.add('hint');
-  showMessage(`Katten viser dig et tal! 🐱 (${state.hintsLeft} hints tilbage)`, 'meow');
+  placeCat(r, c);
   render();
-  cellEl(row, col).classList.add('hint');
+  const el = cellEl(r, c);
+  el.classList.add('hint-cell');
+  setTimeout(() => el.classList.remove('hint-cell'), 3000);
+  showMessage(`Katten viser dig en placering! 🐱 (${state.hintsLeft} hints tilbage)`, 'meow');
   checkWin();
 }
 
+function resetBoard() {
+  if (state.won) return;
+  pushHistory();
+  state.cats = createBoolGrid(state.n);
+  state.xMarks = createBoolGrid(state.n);
+  showMessage('Brættet er nulstillet. 🧹');
+  render();
+}
+
 function checkWin() {
-  for (let row = 0; row < 9; row++) {
-    for (let col = 0; col < 9; col++) {
-      if (state.board[row][col] !== state.solution[row][col]) return;
-    }
-  }
+  if (countCats() !== state.n) return;
   state.won = true;
   clearInterval(state.timerId);
-  for (let row = 0; row < 9; row++) {
-    for (let col = 0; col < 9; col++) {
-      cellEl(row, col).classList.add('won');
+  for (let r = 0; r < state.n; r++) {
+    for (let c = 0; c < state.n; c++) {
+      if (state.cats[r][c]) cellEl(r, c).classList.add('won');
     }
   }
   const fact = CAT_FACTS[randomInt(CAT_FACTS.length)];
   catFactTextEl.textContent = fact;
   catFactEl.classList.remove('hidden');
-  showMessage(` 🎉 Tillykke! Du løste det på ${formatTime(state.seconds)}! 🎉`, 'win');
+  showMessage(`🎉 Tillykke! Alle katte er på plads på ${formatTime(state.seconds)}! 🎉`, 'win');
 }
 
 function formatTime(totalSeconds) {
@@ -295,19 +431,20 @@ function startTimer() {
 }
 
 function newGame() {
-  const diff = DIFFICULTY[difficultyEl.value];
-  const { puzzle, solution } = generatePuzzle(diff.clues);
+  const n = Number(difficultyEl.value);
+  const { layout, regions } = generatePuzzle(n);
 
-  state.solution = solution;
-  state.puzzle = puzzle;
-  state.board = puzzle.map((row) => [...row]);
-  state.given = puzzle.map((row) => row.map((v) => v !== 0));
-  state.selected = null;
-  state.mistakes = 0;
-  state.hintsLeft = diff.hints;
+  state.n = n;
+  state.solution = layout;
+  state.regionOf = regions;
+  state.cats = createBoolGrid(n);
+  state.xMarks = createBoolGrid(n);
+  state.history = [];
+  state.hintsLeft = HINTS_PER_GAME;
   state.won = false;
+  pendingClick = null;
+  drag = null;
 
-  mistakesEl.textContent = '0';
   hintsEl.textContent = state.hintsLeft;
   catFactEl.classList.add('hidden');
   showMessage('');
@@ -317,29 +454,10 @@ function newGame() {
   startTimer();
 }
 
-document.querySelectorAll('.num-btn').forEach((btn) => {
-  btn.addEventListener('click', () => inputNumber(Number(btn.dataset.num)));
-});
-
 document.getElementById('new-game').addEventListener('click', newGame);
+document.getElementById('undo').addEventListener('click', undo);
 document.getElementById('hint').addEventListener('click', useHint);
+document.getElementById('reset').addEventListener('click', resetBoard);
 difficultyEl.addEventListener('change', newGame);
-
-document.addEventListener('keydown', (event) => {
-  if (event.key >= '1' && event.key <= '9') {
-    inputNumber(Number(event.key));
-  } else if (event.key === 'Backspace' || event.key === 'Delete' || event.key === '0') {
-    inputNumber(0);
-  } else if (event.key.startsWith('Arrow') && state.selected) {
-    event.preventDefault();
-    let [row, col] = state.selected;
-    if (event.key === 'ArrowUp') row = (row + 8) % 9;
-    if (event.key === 'ArrowDown') row = (row + 1) % 9;
-    if (event.key === 'ArrowLeft') col = (col + 8) % 9;
-    if (event.key === 'ArrowRight') col = (col + 1) % 9;
-    state.selected = [row, col];
-    render();
-  }
-});
 
 newGame();
