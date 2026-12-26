@@ -253,6 +253,31 @@ function showMessage(text, type = '') {
   messageEl.className = 'message ' + type;
 }
 
+let audioCtx = null;
+let soundOn = true;
+
+function playErrorSound() {
+  if (!soundOn) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(110, now + 0.25);
+    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.3);
+  } catch (e) {
+    // Lyd er ikke tilgængelig – spillet fungerer uden
+  }
+}
+
 function placeCat(r, c) {
   state.cats[r][c] = true;
   state.xMarks[r][c] = false;
@@ -270,6 +295,7 @@ function toggleCat(r, c) {
   const reason = checkCatPlacement(r, c);
   if (reason) {
     showMessage(MEEOWS[reason], 'meow');
+    playErrorSound();
     return;
   }
   pushHistory();
@@ -458,6 +484,10 @@ document.getElementById('new-game').addEventListener('click', newGame);
 document.getElementById('undo').addEventListener('click', undo);
 document.getElementById('hint').addEventListener('click', useHint);
 document.getElementById('reset').addEventListener('click', resetBoard);
+document.getElementById('sound-toggle').addEventListener('click', (event) => {
+  soundOn = !soundOn;
+  event.currentTarget.textContent = soundOn ? '🔊' : '🔇';
+});
 difficultyEl.addEventListener('change', newGame);
 
 newGame();
